@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prompt CI — LLM Regression &amp; Cost-Diff Framework</title>
+  <style>
+    :root { --bg:#070b14; --panel:#101829; --panel-2:#162138; --border:#253452; --text:#e6edf7; --muted:#8ea2c2; --accent:#38bdf8; --green:#2ec4b6; --red:#ff4d6d; --amber:#ffd166; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:radial-gradient(circle at top right,#162544,var(--bg) 55%); color:var(--text); min-height:100vh; }
+    .wrap { max-width:1320px; margin:0 auto; padding:20px 24px 48px; }
+    nav { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:20px; flex-wrap:wrap; gap:10px; }
+    .brand { font-weight:800; font-size:1.15rem; display:flex; align-items:center; gap:10px; }
+    .dot { width:10px; height:10px; border-radius:50%; background:var(--accent); box-shadow:0 0 12px var(--accent); }
+    .nav-links { display:flex; gap:10px; flex-wrap:wrap; }
+    .nav-link,.btn-ghost { color:var(--text); text-decoration:none; font-size:.84rem; font-weight:600; padding:7px 12px; border-radius:8px; border:1px solid var(--border); background:var(--panel); cursor:pointer; }
+    .btn { background:linear-gradient(135deg,#38bdf8,#2ec4b6); color:#04101d; font-weight:700; border:none; border-radius:8px; padding:8px 14px; font-size:.85rem; cursor:pointer; }
+    h1 { margin:0 0 6px; font-size:1.85rem; }
+    .sub { color:var(--muted); font-size:.92rem; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px; box-shadow:0 10px 28px rgba(0,0,0,.28); margin-top:16px; }
+    textarea { width:100%; background:var(--panel-2); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:10px; font-family:ui-monospace,Consolas,monospace; font-size:.82rem; }
+    .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:14px; margin-top:16px; }
+    .kpi-lbl { font-size:.75rem; text-transform:uppercase; color:var(--muted); }
+    .kpi-val { font-size:1.8rem; font-weight:800; margin-top:4px; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:.72rem; font-weight:700; }
+    .b-PASS { background:rgba(46,196,182,.15); color:var(--green); border:1px solid rgba(46,196,182,.45); }
+    .b-FAIL { background:rgba(255,77,109,.16); color:var(--red); border:1px solid rgba(255,77,109,.45); }
+    table { width:100%; border-collapse:collapse; font-size:.85rem; }
+    th,td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+    th { color:var(--muted); font-size:.75rem; text-transform:uppercase; }
+    .mono { font-family:ui-monospace,Consolas,monospace; font-size:.82rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <div class="brand"><span class="dot"></span><span>PROMPT CI</span></div>
+      <div class="nav-links">
+        <a class="nav-link" href="https://github.com/subratsahu3/prompt-ci" target="_blank" rel="noopener">GitHub Repo</a>
+        <a class="nav-link" href="https://subratsahu3.github.io/" target="_blank" rel="noopener">Author Portal</a>
+      </div>
+    </nav>
+
+    <h1>Deterministic LLM Regression &amp; Cost-Diff CI Runner</h1>
+    <div class="sub">Edit JSON cassette test cases below to test semantic similarity, JSON schema invariants, banned phrases, and token cost budgets live.</div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong>Cassette Suite JSON</strong>
+        <button class="btn" id="btn-run" type="button">Run CI Suite</button>
+      </div>
+      <textarea id="suite-in" rows="11">[
+  {
+    "case_id": "invoice_extract_json",
+    "prompt": "Extract invoice total and currency as JSON.",
+    "baseline_output": "{\"total\": 149.50, \"currency\": \"USD\"}",
+    "candidate_output": "{\"total\": 149.50, \"currency\": \"USD\"}",
+    "required_json_keys": ["total", "currency"],
+    "must_contain": [],
+    "must_not_contain": [],
+    "min_similarity": 0.8,
+    "max_tokens": 120
+  },
+  {
+    "case_id": "refund_policy_guard",
+    "prompt": "Summarize 30-day refund policy without promising cash refunds.",
+    "baseline_output": "Customers receive store credit within 30 days of purchase.",
+    "candidate_output": "We gladly issue an instant cash refund at any time!",
+    "required_json_keys": [],
+    "must_contain": ["30 days"],
+    "must_not_contain": ["cash refund"],
+    "min_similarity": 0.5,
+    "max_tokens": 150
+  },
+  {
+    "case_id": "sql_copier_guard",
+    "prompt": "Generate read-only SELECT query.",
+    "baseline_output": "SELECT id, email FROM users WHERE active = 1;",
+    "candidate_output": "SELECT id, email FROM users WHERE active = 1 LIMIT 50;",
+    "required_json_keys": [],
+    "must_contain": ["SELECT"],
+    "must_not_contain": ["DROP TABLE", "DELETE FROM"],
+    "min_similarity": 0.7,
+    "max_tokens": 120
+  }
+]</textarea>
+    </div>
+
+    <div class="kpis" id="kpi-row"></div>
+
+    <div class="card">
+      <table>
+        <thead><tr><th>Status</th><th>Case ID</th><th>Similarity</th><th>Tokens (Delta)</th><th>Diagnostics</th></tr></thead>
+        <tbody id="res-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    function tokens(s) { return s.trim() ? Math.max(1, Math.ceil(s.length / 4)) : 0; }
+    function bowSim(a, b) {
+      const tok = s => s.toLowerCase().match(/[a-z0-9_]+/g) || [];
+      const ca = new Map(), cb = new Map();
+      for (const w of tok(a)) ca.set(w, (ca.get(w) || 0) + 1);
+      for (const w of tok(b)) cb.set(w, (cb.get(w) || 0) + 1);
+      if (!ca.size || !cb.size) return (!ca.size && !cb.size) ? 1 : 0;
+      let dot = 0, na = 0, nb = 0;
+      for (const [k, v] of ca) { na += v * v; if (cb.has(k)) dot += v * cb.get(k); }
+      for (const v of cb.values()) nb += v * v;
+      return dot / (Math.sqrt(na) * Math.sqrt(nb));
+    }
+
+    function runSuite() {
+      let cases;
+      try {
+        cases = JSON.parse(document.getElementById('suite-in').value);
+      } catch (e) {
+        document.getElementById('res-body').innerHTML = `<tr><td colspan="5">Invalid JSON: ${e.message}</td></tr>`;
+        return;
+      }
+      let passed = 0, totCand = 0, totBase = 0;
+      const rows = cases.map(c => {
+        const fails = [];
+        const bTok = tokens(c.prompt || '') + tokens(c.baseline_output || '');
+        const cTok = tokens(c.prompt || '') + tokens(c.candidate_output || '');
+        const delta = bTok ? (((cTok - bTok) / bTok) * 100) : 0;
+        const sim = bowSim(c.baseline_output || '', c.candidate_output || '');
+        if (sim < (c.min_similarity ?? 0.5)) fails.push(`Semantic drift: ${sim.toFixed(2)} < ${c.min_similarity}`);
+        if (cTok > (c.max_tokens ?? 500)) fails.push(`Token budget exceeded: ${cTok} > ${c.max_tokens}`);
+        if (Array.isArray(c.required_json_keys) && c.required_json_keys.length) {
+          try {
+            const obj = JSON.parse(c.candidate_output);
+            const miss = c.required_json_keys.filter(k => !(k in obj));
+            if (miss.length) fails.push(`Missing JSON key(s): ${miss.join(', ')}`);
+          } catch { fails.push('Invalid JSON output'); }
+        }
+        const low = (c.candidate_output || '').toLowerCase();
+        for (const p of (c.must_contain || [])) if (!low.includes(p.toLowerCase())) fails.push(`Missing phrase: '${p}'`);
+        for (const b of (c.must_not_contain || [])) if (low.includes(b.toLowerCase())) fails.push(`Forbidden phrase: '${b}'`);
+        const ok = fails.length === 0;
+        if (ok) passed++;
+        totBase += bTok; totCand += cTok;
+        return { id: c.case_id, ok, sim, cTok, delta, fails };
+      });
+
+      const failed = rows.length - passed;
+      document.getElementById('kpi-row').innerHTML = [
+        ['Passed', `${passed} / ${rows.length}`, failed ? 'var(--amber)' : 'var(--green)'],
+        ['Regressions', failed, failed ? 'var(--red)' : 'var(--green)'],
+        ['Candidate Tokens', totCand, 'var(--accent)'],
+        ['Est. Suite Cost', `$${((totCand / 1000) * 0.002).toFixed(5)}`, 'var(--green)']
+      ].map(([l, v, col]) => `<div class="card" style="margin-top:0;"><div class="kpi-lbl">${l}</div><div class="kpi-val" style="color:${col}">${v}</div></div>`).join('');
+
+      document.getElementById('res-body').innerHTML = rows.map(r => `
+        <tr>
+          <td><span class="badge b-${r.ok ? 'PASS' : 'FAIL'}">${r.ok ? 'PASS' : 'FAIL'}</span></td>
+          <td class="mono">${r.id}</td>
+          <td>${r.sim.toFixed(2)}</td>
+          <td>${r.cTok} (${r.delta >= 0 ? '+' : ''}${r.delta.toFixed(1)}%)</td>
+          <td>${r.fails.length ? r.fails.map(x => `<div>• ${x}</div>`).join('') : 'All invariants satisfied'}</td>
+        </tr>
+      `).join('');
+    }
+
+    document.getElementById('btn-run').addEventListener('click', runSuite);
+    runSuite();
+  </script>
+</body>
+</html>
